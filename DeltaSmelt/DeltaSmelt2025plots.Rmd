@@ -1,0 +1,129 @@
+---
+title: "DeltaSmelt2025plots"
+output: html_document
+date: "2025-10-02"
+author: K. Osborn
+editor_options: 
+  chunk_output_type: console
+---
+# Load packages
+```{r}
+library(tidyverse)
+#library(dplyr)
+library(sf)
+library(ggplot2)
+library(readr)
+library(deltamapr)
+library(readxl)
+library(ggspatial)
+library(lubridate)
+library(viridis)
+library(ggpubr)
+```
+
+### Compile fish data ----------------------------------------------
+
+```{r}
+##Manually went into excel files and added region information during data check, changed region for salvaged fish to salvage
+
+# Juvenile EDSM 
+data_edsmJ <- read_excel(here::here("DeltaSmelt/data/EDSM_LarJuv_2025.xlsx"))
+
+# Larval - Salvage, 20-mm (but these were all Hypomesus sp. this year)
+data_larvae <- read_excel(here::here("DeltaSmelt/data/Other_LarJuv_2025.xlsx"))
+
+# Adult EDSM (from USFWS's running DS spreadsheet)
+data_adult <- read_excel(here::here("DeltaSmelt/data/USFWS_Adult_20250624_KS.xlsx"), sheet = 2) %>%
+  filter(SampleDate > ymd("2024-10-01")) %>%
+  mutate(Catch = 1) %>%
+  select(SampleDate, Source=Survey, Gear=MethodCode, Station=StationCode, Region,
+         LifeStage, Catch, Mark=MarkCode, Latitude = LatitudeStart, Longitude = LongitudeStart) 
+
+# Combine smelt 
+# For now, don't include larval IDs since they are not genetically confirmed as DS
+allsmelt <- bind_rows(data_edsmJ, data_adult) %>%
+  group_by(SampleDate, Source, Gear, Region, Station, LifeStage, Mark, Latitude, Longitude) %>%
+  summarize(Catch = sum(Catch, na.rm = TRUE)) %>%
+  ungroup()
+
+```
+
+
+```{r}
+
+#sum regional catch for adults and larvae by month
+
+allsmelt$my <- format(as.Date(allsmelt$SampleDate, format="%m/%Y/%d"),"%m/%y")
+all_months<-factor(mo.catch$my, levels=c("11/24", "12/24", "01/25", "02/25", "03/25","04/25","05/25", "06/25"))
+
+mo.catch<-allsmelt %>% 
+  group_by(my, Region, LifeStage) %>% 
+  summarize("Count"= sum(Catch), .groups = "drop") %>%
+  tidyr::complete(my=all_months, #ensure all months are included
+                  Region, 
+                  fill = list(Count = 0))  # Fill in regions with no catch with 0
+
+mo.catch$my<-factor(mo.catch$my, levels=c("11/24", "12/24", "01/25", "02/25", "03/25","04/25","05/25", "06/25"))#force to recognize levels
+
+#Plot monthly total catch for adults and juveniles, with a red line for trigger and shaded rectangle for period of action
+ggplot(data=mo.catch, aes(x=my, y=Count, fill=Region)) +
+    geom_bar(stat = "identity", position="dodge2",  colour="black") +
+    geom_vline(xintercept = 2.5, color = "red", linewidth = 1) + #triggered on 12/16/24
+    annotate("rect",
+             xmin = 2.6,  # Start on 12/19/24
+             xmax = 3,  # End on 1/1/2025
+             ymin = -Inf, ymax = Inf,
+             alpha = 0.2, fill = "orange") +
+    theme_bw() +
+    ylab("Delta Smelt Adult and Juvenile Catch") +
+    xlab("Month") +
+    theme(legend.position = "right") +
+    theme(text = element_text(size = 14)) +
+    theme(axis.text = element_text(size = 13)) +
+    scale_fill_viridis_d()
+
+
+ggsave("DeltaSmelt/output/RegionalMonthlyCatch.png", height=8, width=7, units="in")
+
+
+
+```
+
+
+
+```{r}
+#Create salvage plots for various actions
+
+salvage <- read.csv("DeltaSmelt/data/Total.Salvage_2025.csv",  stringsAsFactors = F)
+salvage$Date<-mdy(salvage$DATE)
+
+#plot seasonal salvage
+salvage$Federal.Season.Salvage.Adult<-as.numeric(salvage$Federal.Season.Salvage.Adult)
+salvage$Federal.Season.Salvage.Juvenile<-as.numeric(salvage$Federal.Season.Salvage.Juvenile)
+
+ggplot() +
+    geom_line(data=salvage, aes(x=Date, y=Federal.Season.Salvage.Adult), color="blue", linewidth=1) +
+    geom_line(data=salvage, aes(x=Date, y=Federal.Season.Salvage.Juvenile), color="orange", linewidth=1, position=position_dodge(width=0.2)) +
+    geom_text(
+    data = salvage %>% slice_tail(n = 1),
+    aes(x = as.Date("2025-04-01"), y = 16, label = "Adult Seasonal Salvage"),
+    color = "black")+
+  geom_text(
+    data = salvage %>% slice_tail(n = 1),
+    aes(x = as.Date("2025-04-01"), y = 1, label = "Juvenile Seasonal Salvage"),
+    color = "black") +
+  geom_vline(xintercept = as.Date("2024-12-16"), color = "red", linewidth = 1) + #triggered on 12/16/24
+    annotate("rect",
+             xmin = as.Date("2024-12-19"),
+             xmax = as.Date("2025-01-01"),
+             ymin = -Inf, ymax = Inf,
+             alpha = 0.2, fill = "orange") +
+    theme_bw() +
+    ylab("Delta Smelt Seasonal Salvage") +
+    xlab("Date") +
+    scale_x_date(date_breaks = "1 month", date_labels = "%b") +
+    theme(axis.text = element_text(size = 12)) 
+
+ggsave("DeltaSmelt/output/Salvage_DS.png", height=8, width=8.5, units="in")
+
+```
